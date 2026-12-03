@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job progress · Gregale WebSocket drill</title>
+<style>
+:root{color-scheme:dark;--mint:#51deaa;--ink:#08080c;--line:#333841}
+*{box-sizing:border-box}body{background:var(--ink);color:#eff2f0;font:16px/1.55 system-ui,sans-serif;margin:0}
+main{width:min(90vw,620px);margin:12vh auto}h1{font-size:clamp(2.1rem,6vw,4.25rem);letter-spacing:-.065em;line-height:1;margin:.2em 0}
+small{color:var(--mint);font:600 .78rem ui-monospace,monospace;letter-spacing:.12em}
+form{display:flex;gap:.5rem;flex-wrap:wrap;margin:1.7rem 0}
+input,button{font:inherit;padding:.6rem .75rem;color:inherit;background:#151920;border:1px solid var(--line);border-radius:.4rem}
+input{flex:1;min-width:14rem}button{cursor:pointer}button:hover{border-color:var(--mint)}
+progress{width:100%;accent-color:var(--mint)}li{font:14px/1.8 ui-monospace,monospace}p,label{color:#b3bdba}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden}
+</style>
+</head>
+<body><main>
+<small>GREGALE / RELEASE DRILL</small>
+<h1>Job progress</h1>
+<p>Reconnect to pick up events committed while the socket was offline.</p>
+<form><label class="sr" for="job">Job ID</label><input id="job" placeholder="Job UUID" required autocomplete="off"><button id="open">Follow</button><button id="pause" type="button">Disconnect</button></form>
+<p id="state" role="status">Not connected</p>
+<progress max="100" value="0" aria-label="Job progress"></progress>
+<ol aria-label="Progress events"></ol>
+</main>
+<script>
+const form = document.querySelector('form');
+const input = document.querySelector('#job');
+const state = document.querySelector('#state');
+const progress = document.querySelector('progress');
+const log = document.querySelector('ol');
+let job = '', cursor = 0, socket = null, retry = 0, heartbeat = 0, paused = true, delay = 300;
+function stop() {
+  clearTimeout(retry);
+  clearTimeout(heartbeat);
+  const old = socket;
+  socket = null;
+  if (old) old.close();
+}
+function dial() {
+  if (paused) return;
+  const url = new URL('/jobs/' + encodeURIComponent(job) + '/stream', location.href);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.searchParams.set('after', cursor);
+  const current = new WebSocket(url);
+  socket = current;
+  state.textContent = 'Connecting…';
+  function resetWatch() {
+    clearTimeout(heartbeat);
+    heartbeat = setTimeout(() => current.close(), 50000);
+  }
+  resetWatch();
+  current.onmessage = ({data}) => {
+    if (socket !== current) return;
+    resetWatch();
+    const msg = JSON.parse(data);
+    if (msg.kind === 'hello') {
+      state.textContent = 'Connected · ' + msg.release;
+      delay = 300;
+    } else if (msg.kind === 'event' && Number.isSafeInteger(msg.sequence) && msg.sequence > cursor) {
+      if (msg.sequence !== cursor + 1) { current.close(); return; }
+      const line = document.createElement('li');
+      line.textContent = '#' + msg.sequence + ' · ' + msg.progress + '%';
+      log.append(line);
+      progress.value = msg.progress;
+      cursor = msg.sequence; // Advance only after applying the event.
+    }
+  };
+  current.onclose = () => {
+    if (socket !== current || paused) return;
+    socket = null;
+    clearTimeout(heartbeat);
+    state.textContent = 'Disconnected. Retrying…';
+    retry = setTimeout(dial, delay + Math.random() * 200);
+    delay = Math.min(5000, delay * 2);
+  };
+}
+form.onsubmit = (event) => {
+  event.preventDefault();
+  const value = input.value.trim().toLowerCase();
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)) {
+    state.textContent = 'Enter a job UUID';
+    return;
+  }
+  stop();
+  if (value !== job) {
+    job = value;
+    cursor = 0;
+    log.replaceChildren();
+    progress.value = 0;
+  }
+  paused = false;
+  delay = 300;
+  dial();
+};
+document.querySelector('#pause').onclick = () => {
+  paused = true;
+  stop();
+  state.textContent = 'Disconnected';
+};
+</script>
+</body>
+</html>

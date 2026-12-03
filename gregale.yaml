@@ -1,0 +1,4 @@
+hosting:
+  health: /healthz
+release:
+  command: python migrate.py

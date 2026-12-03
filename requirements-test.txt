@@ -1,0 +1,2 @@
+httpx[socks]==0.29.0
+python-socks==2.8.2
